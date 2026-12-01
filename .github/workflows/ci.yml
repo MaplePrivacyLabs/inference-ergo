@@ -1,0 +1,50 @@
+name: Validate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8 # v6.0.1
+        with:
+          persist-credentials: false
+
+      - name: Test the metrics guard and configuration invariants
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
+
+      # Note: --allow-placeholders permits pre-Modelwrap REPLACE_AFTER_MODELWRAP_*
+      # entries before Modelwrap packs are generated on titanium-5. Remove
+      # --allow-placeholders once real Modelwrap tuples are committed.
+      - name: Check committed configurations (Arm A, Arm A2, Arm B)
+        run: |
+          python3 check_config.py --allow-placeholders --config tinfoil-config.yml
+          python3 check_config.py --allow-placeholders --config configs/arm-a2-marlin.yml
+          python3 check_config.py --allow-placeholders --config configs/arm-b-megamoe.yml
+          git diff --exit-code -- tinfoil-config.yml configs/
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
+
+      # The build itself verifies that the upstream base image contains the
+      # expected vLLM commit and middleware/metrics source contracts.
+      - name: Build the image without publishing
+        uses: docker/build-push-action@bcafcacb16a39f128d818304e6c9c0c18556b85f # v7.1.0
+        env:
+          SOURCE_DATE_EPOCH: 0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: false

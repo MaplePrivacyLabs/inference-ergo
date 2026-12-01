@@ -1,0 +1,37 @@
+# Design Rationale, Upstream Diff, and Cooldown Bypass Record
+
+## Day-0 Dependency Cooldown Bypass Authorization
+
+Per Maple's 7-day dependency cooldown policy (`/Users/anthony/Projects/AGENTS.md`), new upstream packages and container images normally wait 7 days before adoption unless explicitly authorized.
+
+- **Authorization:** Explicitly waived by Anthony on **2026-12-01** for day-0 evaluation and dedicated staging of `Amazon-FMR/Ergo` on `titanium-5`.
+- **Bypassed upstream artifact (exact pinned `linux/amd64` digest):**
+  - `vllm/vllm-openai:amazon-fmr-ergo@sha256:ff45b54f0a0b04ff40c4d7f114dffe4110003767d275907331e310dab360ed37`
+  - Multi-arch OCI index digest: `sha256:ce9a16ef7397842efaaaed5eaf41ac81a8c7eda3514bee23ebd9f8ffbe36b40b`
+  - Pushed `2026-12-01T18:29:19Z` by `vllmbot` (compressed `9,971,507,323` B).
+- **Verified internal stack (from OCI config blob & build history):**
+  - Base OS / Runtime: Ubuntu `24.04`, CUDA `13.2.1` (`NV_CUDA_CUDART_VERSION=13.2.75-1`, matches `cvmimage v0.14.17` driver `595.71.05`), Python `3.14`, NCCL `2.31.2`.
+  - vLLM build commit: `ai.vllm.build.commit=7fd7b0f9381ec3f4582b0e756eeffe720b6ce6be` (`vllm#71117` Draft / `vllm#71118` Ready).
+  - DeepGEMM source: `inferact.dev/deepgemm-source=Inferact/DeepGEMM@0739d45809f477caf064297bdde4e058fc120847`.
+  - Core Python dependencies: `torch==2.14.0`, `flashinfer-python==0.7.6` (verified to include SM103 static tile scheduler fix `ceb7af3` for FlashInfer `#9700`/`#9702` and a `3.34 GB` pre-baked cubin layer from `flashinfer download-kernels`), `transformers>=5.16.1,<5.25.0`, `fastsafetensors>=0.3.3`, `xgrammar==0.2.9`.
+- **Other pinned inputs (all immutable digests / commits):**
+  - Sidecar: `ghcr.io/tinfoilsh/inference-sidecar@sha256:65ce23d6560c46a1e8614ede187fcbf9798b267aa33878905b4872404787f47d` (`v0.0.1`, commit `d30bcf70`, reproducible `FROM scratch` binary).
+  - Target weights: `Amazon-FMR/Ergo-mxfp8@badd2eca7a6b08fac13d11766c3b207084f7737c` (`1,167,266,164,621` B, ungated).
+  - Draft weights: `Amazon-FMR/Ergo-dspark@dd6ea892381880c614a3b6167efb37ebd6dc781f` (`6,476,228,114` B, ungated, `model.safetensors` sha256 `810d1b73e35a941ed39f85b8531ece1ba4e3dc279b6c1328a52e760e87efae84`).
+- **Compensating controls & graduation plan:**
+  - Digest-pinned image (mutable `:amazon-fmr-ergo` tag is never resolved unpinned), closed-egress Tinfoil CVM (`read_only: true`, `HF_HUB_OFFLINE=1`, `FLASHINFER_NO_DOWNLOAD=1`), no `--trust-remote-code`, and build-time source verification in `scripts/install_metrics_auth.py`.
+  - Once `vllm#71117`/`#71118` merge into a tagged upstream vLLM release (or official Tinfoil `confidential-ergo` image) and age past the 7-day cooldown, rebase `VLLM_BASE_IMAGE` in `Dockerfile` onto the cooled-down digest.
+
+## Differences from Upstream `Ergo.yaml` (`b300_tp8`)
+
+Upstream `Ergo.yaml` targets non-confidential 8× B300 bare-metal/container hosts with NVLink P2P and symmetric memory enabled. Under NVIDIA Confidential Computing (CC-On) on Tinfoil `cvmimage v0.14.17`, inter-GPU NVLink P2P, UVA, NVLS, and symmetric memory are unavailable or fault — collective traffic must traverse encrypted PCIe bounce buffers via NCCL.
+
+| Area | Upstream `Ergo.yaml` (`b300_tp8`) | Maple `inference-ergo` (Arm A Default) | Why |
+|---|---|---|---|
+| **Confidential Compute env** | Not set (NVLink P2P / NVLS / symm_mem enabled) | `VLLM_CONFIDENTIAL_COMPUTE=1`, `VLLM_DISABLE_UVA=1`, `NCCL_NVLS_ENABLE=0`, `VLLM_ALLREDUCE_USE_SYMM_MEM=0`, `VLLM_USE_NCCL_SYMM_MEM=0`, `VLLM_ALLREDUCE_USE_FLASHINFER=0`, `VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=0`, `VLLM_ENABLE_GEMM_RS=0`, `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:False`, `PYTORCH_ALLOC_CONF=expandable_segments:False` | Disables UVA, NVLS, CUDA symmetric memory, FlashInfer PCIe IPC, GEMM-RS, and expandable segments — all known CC-On crash/hang vectors on 8× B300 Tinfoil CVMs. Arm A uses pure NCCL Ring/Tree over PCIe bounce buffers as the safest bring-up baseline. |
+| **MoE & All2All backend** | `deep_gemm_mega_moe` (and `all2all-backend: auto`) | Arm A: `--moe-backend deep_gemm --all2all-backend allgather_reducescatter`<br>Arm A2: `--moe-backend marlin --all2all-backend allgather_reducescatter`<br>Arm B: `--moe-backend deep_gemm_mega_moe` (no `--all2all-backend`) | **Critical trap in `vllm/config/parallel.py`:** on single-node HGX B300, `--all2all-backend auto` selects `flashinfer_nvlink_one_sided` (one-sided NVLink symmetric memory), which breaks under CC. Explicitly setting `allgather_reducescatter` forces NCCL allgather/reducescatter in Arm A and Arm A2. `deep_gemm_mega_moe` is isolated into Arm B for controlled A/B testing after Arm A passes bring-up and recall checks; `marlin` (Arm A2) provides a zero-DeepGEMM-JIT MXFP8 fallback. |
+| **Airgap & read-only rootfs** | Online HF downloads, writable rootfs | `read_only: true`, `HF_HUB_OFFLINE=1`, `FLASHINFER_NO_DOWNLOAD=1`, `/tmp` (`4g,exec`) & `/root` (`40g,exec`) tmpfs, all cache dirs (`VLLM_CACHE_ROOT`, `TRITON_CACHE_DIR`, `TORCHINDUCTOR_CACHE_DIR`, `TORCH_EXTENSIONS_DIR`, `FLASHINFER_WORKSPACE_BASE`, `NUMBA_CACHE_DIR`, `DG_JIT_CACHE_DIR`) under `/root/.cache/*`, `--no-enable-flashinfer-autotune` | Tinfoil CVMs run airgapped with a read-only container filesystem. Pre-baked FlashInfer `0.7.6` cubins serve attention without downloads; DeepGEMM JIT writes SM103 kernels cleanly to `/root/.cache/deep_gemm`. |
+| **Weights & DSpark** | HF hub IDs, `k=5`, `enable_adaptive_verification` | Local verified Modelwrap mounts `/tinfoil/mpk/mpk-<hash>`, `num_speculative_tokens: 3`, `rejection_sample_method: block`, `--draft-kv-pool`, `enable_adaptive_verification` omitted | `k=3` with block rejection sampling avoids wasted draft rows at concurrency under PCIe CC latency (proven +15% aggregate throughput on Maple's 8× B300 node). `enable_adaptive_verification` is omitted to avoid un-audited draft kernel paths on CC. `Ergo-dspark` does not contain `mask_embedding.pt`, so `HF_HUB_OFFLINE=1` loads cleanly without `--trust-remote-code`. |
+| **Batching, Memory & CUDA graphs** | Bare-metal defaults | `--gpu-memory-utilization 0.90`, `--max-model-len 1048576`, `--max-num-seqs 64`, `--max-num-batched-tokens 8192`, explicit `cudagraph_capture_sizes` covering `1..4096` (including `max_num_seqs * (1 + k) = 256`) | Conservative `0.90` VRAM budget leaves headroom for CC bounce/driver overhead, `Ergo-dspark` draft KV pool, and 1M-context FP8 KV cache (skipping sliding-window layers). Explicit capture sizes up to `4096` ensure both full-batch speculative decode (`256`) and cached prompt-chunk steps replay compiled graphs. |
+| **Auth, Sidecar & Metrics** | Direct `vllm serve`, no sidecar, unguarded `/metrics` | `ENTRYPOINT ["/opt/tinfoil/inference-sidecar", "vllm", "serve"]`, `VLLM_API_KEY` + `METRICS_API_KEY` required secrets, `--middleware maple_metrics_auth.MetricsAuthMiddleware`, `VLLM_USE_RUST_FRONTEND=0`, shim exposing only `/v1/{chat/completions,models,responses}`, `/health`, `/metrics` | Matches Maple's measured deployment security contract: native vLLM bearer auth on `/v1/*`, constant-time bearer auth on `/metrics`, streaming sidecar on `:8001` proxying to vLLM on `127.0.0.1:18001`, and zero exposure of `/tokenize` or `/v1/messages`. |
+| **Startup Grace** | Default | `VLLM_ENGINE_READY_TIMEOUT_S: '3600'`, healthcheck `start_period: 120m` | Accommodates `1.17 TB` `fastsafetensors` load + cold SM103 DeepGEMM JIT + CUDA graph capture up to `4096` inside the CVM. |

@@ -1,0 +1,54 @@
+# Amazon-FMR/Ergo on Tinfoil (8× NVIDIA B300)
+
+This repository builds, validates, and signs a measured Tinfoil confidential-compute deployment of **Amazon-FMR/Ergo** (`1.1T` total / `55B` active MoE, native MXFP8) with **DSpark** speculative decoding on Maple's dedicated 8× NVIDIA B300 node (`titanium-5` / `i03`).
+
+## Pinned Inputs
+
+- **Target weights:** `Amazon-FMR/Ergo-mxfp8@badd2eca7a6b08fac13d11766c3b207084f7737c` (`1,167,266,164,621` B, ungated)
+- **DSpark draft weights:** `Amazon-FMR/Ergo-dspark@dd6ea892381880c614a3b6167efb37ebd6dc781f` (`6,476,228,114` B, ungated)
+- **Upstream vLLM runtime (`linux/amd64`):** `vllm/vllm-openai:amazon-fmr-ergo@sha256:ff45b54f0a0b04ff40c4d7f114dffe4110003767d275907331e310dab360ed37` (`ai.vllm.build.commit=7fd7b0f9381ec3f4582b0e756eeffe720b6ce6be`, CUDA `13.2.1`, Python `3.14`, `flashinfer-python==0.7.6`)
+- **Tinfoil sidecar (`v0.0.1`):** `ghcr.io/tinfoilsh/inference-sidecar@sha256:65ce23d6560c46a1e8614ede187fcbf9798b267aa33878905b4872404787f47d`
+- **CVM runtime:** `cvm-version: 0.14.17` (`120` vCPUs, `512 GiB` RAM, `8` GPUs, closed airgap egress)
+- **Served model name:** `ergo`
+
+> **Pre-Modelwrap staging status:** `tinfoil-config.yml` and `configs/*.yml` currently carry explicit `REPLACE_AFTER_MODELWRAP_*` placeholders for the host-generated Modelwrap root hash, byte size, and UUID fields. Both release workflows (`tinfoil-release.yml` and `tinfoil-release-publish.yml`) run `check_config.py` in strict mode and refuse to build or publish until real Modelwrap tuples are committed. See [STAGING_RUNBOOK.md](STAGING_RUNBOOK.md).
+
+## Configuration Arms
+
+| File | Role | MoE Backend | All2All / AllReduce |
+|---|---|---|---|
+| [tinfoil-config.yml](tinfoil-config.yml) | **Arm A (CC-Safe Default)** | `deep_gemm` | `--all2all-backend allgather_reducescatter`, pure NCCL allreduce (`VLLM_ALLREDUCE_USE_FLASHINFER=0`) |
+| [configs/arm-a2-marlin.yml](configs/arm-a2-marlin.yml) | **Arm A2 (Zero-JIT Fallback)** | `marlin` | `--all2all-backend allgather_reducescatter`, pure NCCL allreduce (`VLLM_ALLREDUCE_USE_FLASHINFER=0`) |
+| [configs/arm-b-megamoe.yml](configs/arm-b-megamoe.yml) | **Arm B (Perf Test)** | `deep_gemm_mega_moe` | MegaMoE-managed dispatch/combine + FlashInfer TRT-LLM allreduce (`VLLM_ALLREDUCE_USE_FLASHINFER=1`) |
+
+See [CHANGES.md](CHANGES.md) for the full confidential-compute rationale and exact diff against upstream `Ergo.yaml`, plus the day-0 dependency cooldown authorization.
+
+## Authentication & Security Posture
+
+- Releases declare required `VLLM_API_KEY` and `METRICS_API_KEY` workload secrets.
+- Native vLLM bearer authentication protects `/v1/models`, `/v1/chat/completions`, and `/v1/responses`.
+- [`maple_metrics_auth.py`](maple_metrics_auth.py) (stdlib-only pure ASGI middleware, installed by [`scripts/install_metrics_auth.py`](scripts/install_metrics_auth.py)) requires `METRICS_API_KEY` on every path spelling under `/metrics` and passes all other scopes untouched. `VLLM_USE_RUST_FRONTEND=0` is enforced so the Python middleware always runs.
+- The Tinfoil shim (`upstream-port: 8001`, `authenticated: false`) exposes only `/v1/chat/completions`, `/v1/models`, `/v1/responses`, `/health`, and `/metrics`. `/tokenize` and `/v1/messages` are not exposed.
+- Closed airgap networking (no `networks` / `cvm-network` / egress allowlist), `read_only: true`, no `cvm_admin`, no `--trust-remote-code`, `HF_HUB_OFFLINE=1`, `FLASHINFER_NO_DOWNLOAD=1`.
+
+## Local Validation
+
+```bash
+# Run unit tests (metrics guard, Dockerfile pins, CC invariants, placeholder/release modes)
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
+
+# Pre-Modelwrap validation (explicitly allows REPLACE_AFTER_MODELWRAP_* placeholders)
+python3 check_config.py --allow-placeholders --config tinfoil-config.yml
+python3 check_config.py --allow-placeholders --config configs/arm-a2-marlin.yml
+python3 check_config.py --allow-placeholders --config configs/arm-b-megamoe.yml
+
+# Strict release validation (rejects placeholders; fails until Modelwrap tuples are filled in)
+python3 check_config.py --config tinfoil-config.yml
+python3 check_config.py --require-pinned-image --config tinfoil-config.yml
+```
+
+## Release & Attestation Verification
+
+The source `tinfoil-config.yml` names `ghcr.io/mapleprivacylabs/inference-ergo:build-required`. Running the **Tinfoil Release** workflow (`tinfoil-release.yml`) builds the reproducible image (`SOURCE_DATE_EPOCH=0`), pushes it to GHCR, pins its exact `@sha256:` digest on a release-only commit, tags `vX.Y.Z`, and triggers **Tinfoil Release - Publish** (`tinfoil-release-publish.yml`) to measure, attest, and publish the release via `tinfoilsh/measure-image-action`.
+
+To verify a published release, inspect `tinfoil-config.yml` at the release tag (checking both weight revisions, Modelwrap tuples, container image digest, and CC env/CLI flags), verify the GitHub/Sigstore attestation against `MaplePrivacyLabs/inference-ergo` and the release tag, and verify the endpoint against the exact published measurement digest.
