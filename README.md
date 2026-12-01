@@ -15,11 +15,12 @@ See [STAGING_RUNBOOK.md](STAGING_RUNBOOK.md) for the staged bring-up and cutover
 
 ## Configuration Arms
 
-| File | Role | MoE Backend | All2All / AllReduce |
+| File | Role | MoE Backend | All2All / AllReduce & Batching |
 |---|---|---|---|
-| [tinfoil-config.yml](tinfoil-config.yml) | **Arm A (CC-Safe Default)** | `deep_gemm` | `--all2all-backend allgather_reducescatter`, pure NCCL allreduce (`VLLM_ALLREDUCE_USE_FLASHINFER=0`) |
-| [configs/arm-a2-marlin.yml](configs/arm-a2-marlin.yml) | **Arm A2 (Zero-JIT Fallback)** | `marlin` | `--all2all-backend allgather_reducescatter`, pure NCCL allreduce (`VLLM_ALLREDUCE_USE_FLASHINFER=0`) |
-| [configs/arm-b-megamoe.yml](configs/arm-b-megamoe.yml) | **Arm B (Perf Test)** | `deep_gemm_mega_moe` | MegaMoE-managed dispatch/combine + FlashInfer TRT-LLM allreduce (`VLLM_ALLREDUCE_USE_FLASHINFER=1`) |
+| [tinfoil-config.yml](tinfoil-config.yml) | **Arm B (v0.2.0 Active Release)** | `deep_gemm_mega_moe` | MegaMoE-managed dispatch/combine + FlashInfer TRT-LLM allreduce (`VLLM_ALLREDUCE_USE_FLASHINFER=1`), `max_num_seqs=128`, `max_num_batched_tokens=16384`, `gpu_memory_utilization=0.92`, DSpark `k=5` |
+| [configs/arm-a-deepgemm.yml](configs/arm-a-deepgemm.yml) | **Arm A (v0.1.0 CC-Safe Baseline)** | `deep_gemm` | `--all2all-backend allgather_reducescatter`, pure NCCL allreduce (`VLLM_ALLREDUCE_USE_FLASHINFER=0`), `max_num_seqs=64`, `max_num_batched_tokens=8192`, `gpu_memory_utilization=0.90`, DSpark `k=3` |
+| [configs/arm-a2-marlin.yml](configs/arm-a2-marlin.yml) | **Arm A2 (Zero-JIT Fallback)** | `marlin` | `--all2all-backend allgather_reducescatter`, pure NCCL allreduce (`VLLM_ALLREDUCE_USE_FLASHINFER=0`), `max_num_seqs=64`, `max_num_batched_tokens=8192`, `gpu_memory_utilization=0.90`, DSpark `k=3` |
+| [configs/arm-b-megamoe.yml](configs/arm-b-megamoe.yml) | **Arm B (Mirrored Reference)** | `deep_gemm_mega_moe` | Identical to `tinfoil-config.yml` (`v0.2.0`) |
 
 See [CHANGES.md](CHANGES.md) for the full confidential-compute rationale and exact diff against upstream `Ergo.yaml`, plus the day-0 dependency cooldown authorization.
 
@@ -43,8 +44,11 @@ python3 check_config.py --allow-placeholders --config tinfoil-config.yml
 python3 check_config.py --allow-placeholders --config configs/arm-a2-marlin.yml
 python3 check_config.py --allow-placeholders --config configs/arm-b-megamoe.yml
 
-# Strict release validation (rejects placeholders; fails until Modelwrap tuples are filled in)
+# Strict release validation (rejects placeholders)
 python3 check_config.py --config tinfoil-config.yml
+python3 check_config.py --config configs/arm-a-deepgemm.yml
+python3 check_config.py --config configs/arm-a2-marlin.yml
+python3 check_config.py --config configs/arm-b-megamoe.yml
 python3 check_config.py --require-pinned-image --config tinfoil-config.yml
 ```
 

@@ -10,7 +10,8 @@ sys.path.insert(0, str(ROOT))
 
 import check_config  # noqa: E402
 
-ARM_A = (ROOT / "tinfoil-config.yml").read_text()
+ACTIVE_CONFIG = (ROOT / "tinfoil-config.yml").read_text()
+ARM_A = (ROOT / "configs" / "arm-a-deepgemm.yml").read_text()
 ARM_A2 = (ROOT / "configs" / "arm-a2-marlin.yml").read_text()
 ARM_B = (ROOT / "configs" / "arm-b-megamoe.yml").read_text()
 
@@ -32,10 +33,11 @@ def with_placeholders(text: str) -> str:
 def with_pinned_image(text: str) -> str:
     return text.replace(
         check_config.IMAGE_TEMPLATE_LINE,
-        f'  image: "{check_config.IMAGE}@sha256:{"a" * 64}" # v0.1.0\n',
+        f'  image: "{check_config.IMAGE}@sha256:{"a" * 64}" # v0.2.0\n',
     )
 
 
+ACTIVE_RELEASE = with_pinned_image(ACTIVE_CONFIG)
 ARM_A_RELEASE = with_pinned_image(ARM_A)
 ARM_A2_RELEASE = with_pinned_image(ARM_A2)
 ARM_B_RELEASE = with_pinned_image(ARM_B)
@@ -80,6 +82,7 @@ class DockerfileAndBuildInputs(unittest.TestCase):
         files = [
             ROOT / "Dockerfile",
             ROOT / "tinfoil-config.yml",
+            ROOT / "configs" / "arm-a-deepgemm.yml",
             ROOT / "configs" / "arm-a2-marlin.yml",
             ROOT / "configs" / "arm-b-megamoe.yml",
             ROOT / "maple_metrics_auth.py",
@@ -98,16 +101,36 @@ class DockerfileAndBuildInputs(unittest.TestCase):
 
 
 class PlaceholderAndReleaseModes(unittest.TestCase):
+    def test_active_config_matches_arm_b_and_variant_detection(self):
+        self.assertEqual(ACTIVE_CONFIG, ARM_B)
+        self.assertEqual(check_config.detect_variant(ROOT / "tinfoil-config.yml"), "arm-b")
+        self.assertEqual(
+            check_config.detect_variant(ROOT / "configs" / "arm-a-deepgemm.yml"), "arm-a"
+        )
+        self.assertEqual(
+            check_config.detect_variant(ROOT / "configs" / "arm-a2-marlin.yml"), "arm-a2"
+        )
+        self.assertEqual(
+            check_config.detect_variant(ROOT / "configs" / "arm-b-megamoe.yml"), "arm-b"
+        )
+
     def test_committed_arms_pass_strict_mode_without_placeholders(self):
+        check_config.check(ACTIVE_CONFIG)
         check_config.check(ARM_A, variant="arm-a")
         check_config.check(ARM_A2, variant="arm-a2")
         check_config.check(ARM_B, variant="arm-b")
+        check_config.check(ACTIVE_RELEASE, require_pinned_image=True)
         check_config.check(ARM_A_RELEASE, require_pinned_image=True, variant="arm-a")
         check_config.check(ARM_A2_RELEASE, require_pinned_image=True, variant="arm-a2")
         check_config.check(ARM_B_RELEASE, require_pinned_image=True, variant="arm-b")
 
     def test_placeholders_are_allowed_only_with_flag_and_never_on_release(self):
-        for text, variant in ((ARM_A, "arm-a"), (ARM_A2, "arm-a2"), (ARM_B, "arm-b")):
+        for text, variant in (
+            (ACTIVE_CONFIG, "arm-b"),
+            (ARM_A, "arm-a"),
+            (ARM_A2, "arm-a2"),
+            (ARM_B, "arm-b"),
+        ):
             placeholder_cfg = with_placeholders(text)
             with self.subTest(variant=variant):
                 check_config.check(placeholder_cfg, allow_placeholders=True, variant=variant)
@@ -123,27 +146,29 @@ class PlaceholderAndReleaseModes(unittest.TestCase):
 
     def test_unpinned_source_fails_when_pinned_image_is_required(self):
         with self.assertRaises(ValueError):
+            check_config.check(ACTIVE_CONFIG, require_pinned_image=True)
+        with self.assertRaises(ValueError):
             check_config.check(ARM_A, require_pinned_image=True, variant="arm-a")
 
     def test_foreign_image_is_refused(self):
-        foreign = ARM_A_RELEASE.replace(check_config.IMAGE, "ghcr.io/example/other")
+        foreign = ACTIVE_RELEASE.replace(check_config.IMAGE, "ghcr.io/example/other")
         with self.assertRaises(ValueError):
-            check_config.check(foreign, require_pinned_image=True, variant="arm-a")
+            check_config.check(foreign, require_pinned_image=True)
 
     def test_mpk_and_model_path_mismatch_is_refused(self):
-        bad = ARM_A_RELEASE.replace(
+        bad = ACTIVE_RELEASE.replace(
             f"/tinfoil/mpk/mpk-{TARGET_HASH}",
             f"/tinfoil/mpk/mpk-{'9' * 64}",
         )
         with self.assertRaises(ValueError):
-            check_config.check(bad, require_pinned_image=True, variant="arm-a")
+            check_config.check(bad, require_pinned_image=True)
 
-        bad_draft = ARM_A_RELEASE.replace(
+        bad_draft = ACTIVE_RELEASE.replace(
             f"/tinfoil/mpk/mpk-{DSPARK_HASH}",
             f"/tinfoil/mpk/mpk-{'8' * 64}",
         )
         with self.assertRaises(ValueError):
-            check_config.check(bad_draft, require_pinned_image=True, variant="arm-a")
+            check_config.check(bad_draft, require_pinned_image=True)
 
 
 class ConfidentialComputeInvariants(unittest.TestCase):
@@ -228,13 +253,36 @@ class ConfidentialComputeInvariants(unittest.TestCase):
                         variant="arm-a",
                     )
 
-    def test_arm_b_rejects_explicit_all2all_backend(self):
-        bad_arm_b = ARM_B_RELEASE.replace(
+    def test_arm_b_rejects_explicit_all2all_backend_and_undersized_cudagraphs(self):
+        bad_arm_b = ACTIVE_RELEASE.replace(
             "  - deep_gemm_mega_moe\n",
             "  - deep_gemm_mega_moe\n  - --all2all-backend\n  - allgather_reducescatter\n",
         )
         with self.assertRaises(ValueError):
             check_config.check(bad_arm_b, require_pinned_image=True, variant="arm-b")
+
+        # CUDA graph capture coverage too small for Arm B max_num_seqs*(1+k)=128*6=768
+        undersized = ACTIVE_RELEASE.replace(
+            "[1,2,4,8,16,24,32,48,64,96,128,192,256,384,512,768,1024,1536,2048,4096]",
+            "[1,2,4,8,16,24,32,48,64,96,128,192,256,384,512]",
+        )
+        with self.assertRaises(ValueError):
+            check_config.check(undersized, require_pinned_image=True, variant="arm-b")
+
+        # Arm B must keep FlashInfer TRT-LLM allreduce and CC-safe env guards
+        no_trtllm = ACTIVE_RELEASE.replace(
+            "  - VLLM_FLASHINFER_ALLREDUCE_BACKEND: trtllm\n",
+            "",
+        )
+        with self.assertRaises(ValueError):
+            check_config.check(no_trtllm, require_pinned_image=True, variant="arm-b")
+
+        wrong_k = ACTIVE_RELEASE.replace(
+            '"num_speculative_tokens":5',
+            '"num_speculative_tokens":3',
+        )
+        with self.assertRaises(ValueError):
+            check_config.check(wrong_k, require_pinned_image=True, variant="arm-b")
 
     def test_workflows_enforce_strict_mode_and_reclaim_disk(self):
         ci_wf = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
@@ -257,7 +305,12 @@ class ConfidentialComputeInvariants(unittest.TestCase):
         )
 
     def test_metrics_parity_across_all_three_arms(self):
-        for name, text in (("arm-a", ARM_A), ("arm-a2", ARM_A2), ("arm-b", ARM_B)):
+        for name, text in (
+            ("active", ACTIVE_CONFIG),
+            ("arm-a", ARM_A),
+            ("arm-a2", ARM_A2),
+            ("arm-b", ARM_B),
+        ):
             with self.subTest(arm=name):
                 self.assertIn("  - METRICS_API_KEY\n", text)
                 self.assertIn("  - VLLM_USE_RUST_FRONTEND: '0'\n", text)

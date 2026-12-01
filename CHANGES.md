@@ -1,5 +1,22 @@
 # Design Rationale, Upstream Diff, and Cooldown Bypass Record
 
+## v0.2.0 (Arm B) Promotion & Live Arm A (v0.1.0) Benchmark Telemetry
+
+`v0.1.0` (Arm A: `--moe-backend deep_gemm`, `--all2all-backend allgather_reducescatter`, pure NCCL allreduce, `--max-num-seqs 64`, `--max-num-batched-tokens 8192`, `--gpu-memory-utilization 0.90`, DSpark `k=3`) completed live confidential-compute bring-up, recall, and concurrency benchmarks on `titanium-5` (`ergo-stage`):
+
+- **Peak throughput (`s64` @ 1k prompt):** `3,447 tok/s`
+- **Long-context recall:** `87/90` overall, including `30/30` @ `250K` context
+- **Sustained arrival sweep (`r1.75`):** `1,814 tok/s`, `0.73s` p95 TTFT
+- **Sustained arrival sweep (`r2.25`):** `2,213 tok/s`, hitting the `--max-num-seqs 64` ceiling (`running_max: 64`) while consuming only `26%` of available KV cache — with DSpark still maintaining ~`50%` acceptance at draft position 2.
+
+Based on this telemetry, **`v0.2.0` archives Arm A to [`configs/arm-a-deepgemm.yml`](configs/arm-a-deepgemm.yml) and promotes Arm B (`configs/arm-b-megamoe.yml`) to `tinfoil-config.yml`**, reusing the exact same two already-wrapped schema-1 packs on `titanium-5` (zero new Modelwrap required):
+
+- **MoE & AllReduce:** `--moe-backend deep_gemm_mega_moe` (omitting `--all2all-backend` so MegaMoE owns dispatch/combine over encrypted Blackwell NVLink P2P with zero NVLS multicast) + FlashInfer TRT-LLM allreduce (`VLLM_ALLREDUCE_USE_FLASHINFER=1`, `VLLM_FLASHINFER_ALLREDUCE_BACKEND=trtllm`).
+- **Concurrency & batching:** `--max-num-seqs 128` (removes the `64`-sequence scheduling cap hit at `26%` KV utilization) and `--max-num-batched-tokens 16384` (matching Kimi `v0.2.5`).
+- **VRAM budget:** `--gpu-memory-utilization 0.92` (offsets MegaMoE's ~14 GiB/GPU shared-expert replication while keeping ~170 GiB total VRAM headroom).
+- **DSpark speculative decoding:** `num_speculative_tokens: 5` (`k=5`, taking advantage of ~50% pos-2 acceptance; full-batch speculative decode `128 * (1 + 5) = 768` is already covered in `cudagraph_capture_sizes` up to `4096`).
+- **Unchanged CC security & stability posture:** All confidential-compute, airgap, read-only, metrics-auth, and KV-zeroing invariants remain strictly enforced (`VLLM_CONFIDENTIAL_COMPUTE=1`, `VLLM_DISABLE_UVA=1`, `NCCL_NVLS_ENABLE=0`, `VLLM_ALLREDUCE_USE_SYMM_MEM=0`, `VLLM_USE_NCCL_SYMM_MEM=0`, `VLLM_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=0`, `VLLM_ENABLE_GEMM_RS=0`, `expandable_segments:False`, `fuse_allreduce_rms: false`, `enable_adaptive_verification: false`, `--disable-custom-all-reduce`, `--no-enable-flashinfer-autotune`, `VLLM_USE_RUST_FRONTEND=0`, `HF_HUB_OFFLINE=1`, `FLASHINFER_NO_DOWNLOAD=1`).
+
 ## Day-0 Dependency Cooldown Bypass Authorization
 
 Per Maple's 7-day dependency cooldown policy (`/Users/anthony/Projects/AGENTS.md`), new upstream packages and container images normally wait 7 days before adoption unless explicitly authorized.

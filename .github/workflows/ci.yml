@@ -25,9 +25,10 @@ jobs:
       - name: Test the metrics guard and configuration invariants
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 
-      - name: Check committed configurations (Arm A, Arm A2, Arm B)
+      - name: Check committed configurations (Active Arm B, Arm A, Arm A2, Arm B)
         run: |
           python3 check_config.py --config tinfoil-config.yml
+          python3 check_config.py --config configs/arm-a-deepgemm.yml
           python3 check_config.py --config configs/arm-a2-marlin.yml
           python3 check_config.py --config configs/arm-b-megamoe.yml
           git diff --exit-code -- tinfoil-config.yml configs/

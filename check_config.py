@@ -352,12 +352,14 @@ def _check_mpk(
 def detect_variant(config_path: Path) -> str:
     name = config_path.name
     if name == "tinfoil-config.yml":
+        return "arm-b"
+    if name == "arm-a-deepgemm.yml":
         return "arm-a"
     if name == "arm-a2-marlin.yml":
         return "arm-a2"
     if name == "arm-b-megamoe.yml":
         return "arm-b"
-    return "arm-a"
+    return "arm-b"
 
 
 def check(
@@ -365,7 +367,7 @@ def check(
     *,
     require_pinned_image: bool = False,
     allow_placeholders: bool = False,
-    variant: str = "arm-a",
+    variant: str = "arm-b",
 ) -> None:
     """Raise ValueError unless `config_text` satisfies all Ergo Tinfoil & CC invariants."""
     if variant not in VALID_VARIANTS:
@@ -549,18 +551,27 @@ def check(
         "--scheduling-policy": "priority",
         "--port": "8001",
         "--max-model-len": "1048576",
-        "--max-num-seqs": "64",
-        "--max-num-batched-tokens": "8192",
-        "--gpu-memory-utilization": "0.90",
     }
     if variant == "arm-a":
         expected_value_flags["--moe-backend"] = "deep_gemm"
         expected_value_flags["--all2all-backend"] = "allgather_reducescatter"
+        expected_value_flags["--max-num-seqs"] = "64"
+        expected_value_flags["--max-num-batched-tokens"] = "8192"
+        expected_value_flags["--gpu-memory-utilization"] = "0.90"
+        expected_num_spec_tokens = 3
     elif variant == "arm-a2":
         expected_value_flags["--moe-backend"] = "marlin"
         expected_value_flags["--all2all-backend"] = "allgather_reducescatter"
+        expected_value_flags["--max-num-seqs"] = "64"
+        expected_value_flags["--max-num-batched-tokens"] = "8192"
+        expected_value_flags["--gpu-memory-utilization"] = "0.90"
+        expected_num_spec_tokens = 3
     elif variant == "arm-b":
         expected_value_flags["--moe-backend"] = "deep_gemm_mega_moe"
+        expected_value_flags["--max-num-seqs"] = "128"
+        expected_value_flags["--max-num-batched-tokens"] = "16384"
+        expected_value_flags["--gpu-memory-utilization"] = "0.92"
+        expected_num_spec_tokens = 5
         if "--all2all-backend" in flags or "--all2all-backend" in booleans:
             raise ValueError("Arm B (deep_gemm_mega_moe) must omit --all2all-backend")
 
@@ -631,7 +642,7 @@ def check(
     expected_spec_cfg = {
         "method": "dspark",
         "model": expected_draft_path,
-        "num_speculative_tokens": 3,
+        "num_speculative_tokens": expected_num_spec_tokens,
         "attention_backend": "FLASH_ATTN",
         "draft_sample_method": "probabilistic",
         "rejection_sample_method": "block",
