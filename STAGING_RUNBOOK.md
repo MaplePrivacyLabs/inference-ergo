@@ -76,12 +76,14 @@ Do **not** embed any secrets, tokens, or private keys in configs or logs. Both E
    - `GET /v1/models` (no header) → `401`
    - `GET /v1/models` (`Authorization: Bearer <VLLM_API_KEY>`) → `200 OK` containing `"id": "ergo"`
    - `POST /tokenize` and `POST /v1/messages` → `404` (blocked at shim)
-3. **Functional & quality checks (before any traffic or Arm B testing):**
+3. **Functional, SM103 FP8 prefill soak, and quality checks (before any traffic or Arm B testing):**
    - Streaming & non-streaming `/v1/chat/completions` and `/v1/responses`.
    - `developer` role message handling (Ergo's native `chat_template.jinja` maps `developer` → `System`).
    - Tool-calling (`--tool-call-parser ergo`, `--tool-strict-level function`) and reasoning (`--reasoning-parser ergo`) output parsing.
    - Verify DSpark speculative decoding is active and check mean accepted tokens per step in `/metrics`.
-   - Run long-context exact-recall benchmark (target: 100% recall, analogous to Kimi's 90/90 check) + multi-concurrency soak (`12–48` concurrent sessions, 90%+ prefix cache hit rate) and record baseline TTFT, ITL, aggregate tok/s, and `/root` tmpfs usage.
+   - **SM103 FP8 prefill soak (`FlashInfer#9700`/`#9728`):** Run concurrent long-context FP8 prefill requests (`64k–256k+` prompts across multiple simultaneous streams) to confirm zero tile-scheduler hangs, NaN/garbage outputs, or SM103 FP8 kernel faults under CC-On (`flashinfer-python==0.7.6` carries static tile scheduler fix `ceb7af3`).
+   - **Long-context exact-recall & concurrency soak:** Run long-context exact-recall benchmark (target: 100% recall, analogous to Kimi's 90/90 check) + multi-concurrency soak (`12–48` concurrent sessions, 90%+ prefix cache hit rate) and record baseline TTFT, ITL, aggregate tok/s, and `/root` tmpfs usage.
+   - **DSpark `k` sweep (`k=0 → 3 → 5 → 8`):** Once `k=3` passes bring-up and recall checks, optionally sweep `num_speculative_tokens` across `0` (baseline without draft), `3`, `5`, and `8` (upstream `Ergo.yaml` `b300_tp8` value) to find the CC throughput/latency optimum on `titanium-5`, always keeping `max(cudagraph_capture_sizes) >= max_num_seqs * (1 + k)` (and including `max_num_seqs * (1 + k)` explicitly; e.g., `64 * 9 = 576` when testing `k=8`).
 
 ### 3.3 Arm A2 Fallback Trigger (`configs/arm-a2-marlin.yml`)
 
@@ -96,8 +98,8 @@ Procedure: copy `configs/arm-a2-marlin.yml` into `tinfoil-config.yml` (preservin
 Evaluate **Arm B** (`--moe-backend deep_gemm_mega_moe` + `VLLM_ALLREDUCE_USE_FLASHINFER=1` / `VLLM_FLASHINFER_ALLREDUCE_BACKEND=trtllm`) **only after** Arm A has passed all Section 3.2 gates:
 
 1. Promote `configs/arm-b-megamoe.yml` into `tinfoil-config.yml` (with real Modelwrap tuples), adjust `check_config.py` default variant to `arm-b`, and cut `v0.2.0`.
-2. Verify clean boot under CC-On (watch specifically for symmetric-memory / NVLink P2P faults inside `deep_gemm_mega_moe` dispatch/combine).
-3. Run the identical recall + concurrency soak suite from Section 3.2 and compare TTFT, ITL, aggregate tok/s, and stability against Arm A.
+2. Verify clean boot under CC-On (specifically qualifying cross-GPU TMA 1D peer load/store and `st_rel_sys`/`ld_acq_sys` over encrypted Blackwell MPT NVLink P2P inside `deep_gemm_mega_moe` dispatch/combine — note `deep_gemm_mega_moe` uses zero NVLS multicast).
+3. Run the identical SM103 FP8 prefill soak, exact-recall suite, concurrency soak, and DSpark `k` sweep (`k=0 → 3 → 5 → 8`, maintaining `cudagraph_capture_sizes >= max_num_seqs * (1 + k)`) from Section 3.2 and compare TTFT, ITL, aggregate tok/s, and stability against Arm A.
 4. **Immediate rollback rule:** If Arm B exhibits any CUDA/NCCL error, RPC stall, memory leak, or recall regression, revert `tinfoil-config.yml` to Arm A (`v0.1.0`) immediately.
 
 ---

@@ -624,7 +624,8 @@ def check(
         raise ValueError(f"Invalid --speculative-config JSON: {exc}") from exc
     if "enable_adaptive_verification" in spec_cfg:
         raise ValueError(
-            "enable_adaptive_verification is forbidden (requires un-audited custom draft kernel)"
+            "enable_adaptive_verification is forbidden "
+            "(upstream TP rank-desync hang under speculative decoding, vLLM #54011)"
         )
     expected_draft_path = f"/tinfoil/mpk/mpk-{draft_hash}"
     expected_spec_cfg = {

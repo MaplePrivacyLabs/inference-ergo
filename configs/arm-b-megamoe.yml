@@ -1,6 +1,7 @@
 # Arm B (Perf Test): `--moe-backend deep_gemm_mega_moe` + FlashInfer TRT-LLM allreduce.
-# Unproven under NVIDIA Confidential Computing on 8x B300 PCIe bounce buffers;
-# evaluate only after Arm A (tinfoil-config.yml) passes bring-up and recall/soak checks.
+# Qualifies cross-GPU TMA 1D peer load/store + `st_rel_sys`/`ld_acq_sys` over encrypted
+# Blackwell MPT NVLink P2P (zero NVLS multicast); evaluate only after Arm A
+# (tinfoil-config.yml) passes bring-up, SM103 FP8 prefill soak, and recall checks.
 # Note: `--all2all-backend` is intentionally omitted so MegaMoE owns dispatch/combine.
 cvm-version: 0.14.17
 cpus: 120
