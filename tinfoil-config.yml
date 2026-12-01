@@ -19,7 +19,7 @@ models:
   schema: 1
 containers:
 - name: ergo
-  image: "ghcr.io/mapleprivacylabs/inference-ergo:build-required" # source template; the release workflow pins the built digest
+  image: "ghcr.io/mapleprivacylabs/inference-ergo@sha256:2e166ae0606712419ad9027022395b06cb131f753a5e265a6b780fcdca2fcf0b" # v0.2.0
   runtime: nvidia
   read_only: true
   gpus: all
