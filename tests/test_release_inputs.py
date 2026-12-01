@@ -47,6 +47,9 @@ class DockerfileAndBuildInputs(unittest.TestCase):
         dockerfile = (ROOT / "Dockerfile").read_text()
         self.assertIn(f"ARG VLLM_BASE_IMAGE={check_config.UPSTREAM_VLLM_IMAGE}", dockerfile)
         self.assertIn(f"ARG SIDECAR_IMAGE={check_config.SIDECAR_IMAGE}", dockerfile)
+        self.assertIn("PYTHONNOUSERSITE=1", dockerfile)
+        self.assertIn("python3 -B /tmp/install_metrics_auth.py", dockerfile)
+        self.assertIn("python3 -B /tmp/patch_kv_cache_zeroing.py", dockerfile)
         self.assertIn(
             "COPY --from=sidecar /inference-sidecar /opt/tinfoil/inference-sidecar",
             dockerfile,
@@ -66,6 +69,7 @@ class DockerfileAndBuildInputs(unittest.TestCase):
                 "!maple_metrics_auth.py",
                 "!scripts/",
                 "!scripts/install_metrics_auth.py",
+                "!scripts/patch_kv_cache_zeroing.py",
             ],
         )
 
@@ -81,6 +85,7 @@ class DockerfileAndBuildInputs(unittest.TestCase):
             ROOT / "configs" / "arm-b-megamoe.yml",
             ROOT / "maple_metrics_auth.py",
             ROOT / "scripts" / "install_metrics_auth.py",
+            ROOT / "scripts" / "patch_kv_cache_zeroing.py",
             ROOT / "check_config.py",
             ROOT / ".github" / "workflows" / "ci.yml",
             ROOT / ".github" / "workflows" / "tinfoil-release.yml",
@@ -179,10 +184,28 @@ class ConfidentialComputeInvariants(unittest.TestCase):
                 "  - --all2all-backend\n  - allgather_reducescatter\n",
                 "  - --all2all-backend\n  - flashinfer_nvlink_one_sided\n",
             ),
-            # Forbidden adaptive verification in DSpark
+            # Explicit enable_adaptive_verification: false required (vLLM #54011)
             (
-                '"rejection_sample_method":"block"}',
-                '"rejection_sample_method":"block","enable_adaptive_verification":true}',
+                '"enable_adaptive_verification":false}',
+                '"enable_adaptive_verification":true}',
+            ),
+            (
+                ',"enable_adaptive_verification":false}',
+                "}",
+            ),
+            # Explicit pass_config.fuse_allreduce_rms: false required
+            (
+                '"pass_config":{"fuse_allreduce_rms":false},',
+                '"pass_config":{"fuse_allreduce_rms":true},',
+            ),
+            (
+                '"pass_config":{"fuse_allreduce_rms":false},',
+                "",
+            ),
+            # Do not shrink cvmimage v0.14.17's 256 GiB /dev/shm default
+            (
+                "  gpus: all\n",
+                "  gpus: all\n  shm_size: 16g\n",
             ),
             # CUDA graph capture coverage too small for max_num_seqs*(1+k)=256
             (
@@ -215,7 +238,8 @@ class ConfidentialComputeInvariants(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_config.check(bad_arm_b, require_pinned_image=True, variant="arm-b")
 
-    def test_workflows_enforce_strict_mode_for_releases(self):
+    def test_workflows_enforce_strict_mode_and_reclaim_disk(self):
+        ci_wf = (ROOT / ".github" / "workflows" / "ci.yml").read_text()
         release_wf = (ROOT / ".github" / "workflows" / "tinfoil-release.yml").read_text()
         publish_wf = (
             ROOT / ".github" / "workflows" / "tinfoil-release-publish.yml"
@@ -224,11 +248,28 @@ class ConfidentialComputeInvariants(unittest.TestCase):
             self.assertNotIn("--allow-placeholders", wf)
             self.assertIn("python3 check_config.py --require-pinned-image", wf)
             self.assertNotIn("inference-kimi", wf)
+        for wf in (ci_wf, release_wf):
+            self.assertIn("Reclaim runner disk for the vLLM image", wf)
+            self.assertIn("docker system prune --all --force", wf)
         self.assertIn("ghcr.io/mapleprivacylabs/inference-ergo@", release_wf)
         self.assertEqual(
             re.findall(r"SOURCE_DATE_EPOCH:\s*(\S+)", release_wf),
             ["0"],
         )
+
+    def test_metrics_parity_across_all_three_arms(self):
+        for name, text in (("arm-a", ARM_A), ("arm-a2", ARM_A2), ("arm-b", ARM_B)):
+            with self.subTest(arm=name):
+                self.assertIn("  - METRICS_API_KEY\n", text)
+                self.assertIn("  - VLLM_USE_RUST_FRONTEND: '0'\n", text)
+                self.assertIn("  - --enable-prompt-tokens-details\n", text)
+                self.assertIn("  - --enable-force-include-usage\n", text)
+                self.assertIn(
+                    "  - --middleware\n  - maple_metrics_auth.MetricsAuthMiddleware\n",
+                    text,
+                )
+                self.assertIn("  - /metrics\n", text)
+                self.assertNotIn("shm_size", text)
 
 
 if __name__ == "__main__":

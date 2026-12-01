@@ -622,9 +622,9 @@ def check(
         spec_cfg = json.loads(_require_single_flag(flags, "--speculative-config"))
     except json.JSONDecodeError as exc:
         raise ValueError(f"Invalid --speculative-config JSON: {exc}") from exc
-    if "enable_adaptive_verification" in spec_cfg:
+    if spec_cfg.get("enable_adaptive_verification") is not False:
         raise ValueError(
-            "enable_adaptive_verification is forbidden "
+            "enable_adaptive_verification must be explicitly false "
             "(upstream TP rank-desync hang under speculative decoding, vLLM #54011)"
         )
     expected_draft_path = f"/tinfoil/mpk/mpk-{draft_hash}"
@@ -635,6 +635,7 @@ def check(
         "attention_backend": "FLASH_ATTN",
         "draft_sample_method": "probabilistic",
         "rejection_sample_method": "block",
+        "enable_adaptive_verification": False,
     }
     if spec_cfg != expected_spec_cfg:
         raise ValueError(
@@ -645,8 +646,13 @@ def check(
         comp_cfg = json.loads(_require_single_flag(flags, "--compilation-config"))
     except json.JSONDecodeError as exc:
         raise ValueError(f"Invalid --compilation-config JSON: {exc}") from exc
-    if set(comp_cfg.keys()) != {"cudagraph_mode", "cudagraph_capture_sizes"}:
+    if set(comp_cfg.keys()) != {"pass_config", "cudagraph_mode", "cudagraph_capture_sizes"}:
         raise ValueError(f"Unexpected --compilation-config keys: {sorted(comp_cfg.keys())}")
+    if comp_cfg.get("pass_config") != {"fuse_allreduce_rms": False}:
+        raise ValueError(
+            "compilation-config pass_config must explicitly set {'fuse_allreduce_rms': False}, "
+            f"got {comp_cfg.get('pass_config')!r}"
+        )
     if comp_cfg["cudagraph_mode"] != "FULL_AND_PIECEWISE":
         raise ValueError(f"Expected cudagraph_mode FULL_AND_PIECEWISE, got {comp_cfg['cudagraph_mode']!r}")
     sizes = comp_cfg["cudagraph_capture_sizes"]

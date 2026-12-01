@@ -101,9 +101,9 @@ containers:
   - --gpu-memory-utilization
   - '0.90'
   - --compilation-config
-  - '{"cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[1,2,4,8,16,24,32,48,64,96,128,192,256,384,512,768,1024,1536,2048,4096]}'
+  - '{"pass_config":{"fuse_allreduce_rms":false},"cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[1,2,4,8,16,24,32,48,64,96,128,192,256,384,512,768,1024,1536,2048,4096]}'
   - --speculative-config
-  - '{"method":"dspark","model":"/tinfoil/mpk/mpk-REPLACE_AFTER_MODELWRAP_ERGO_DSPARK_HASH","num_speculative_tokens":3,"attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block"}'
+  - '{"method":"dspark","model":"/tinfoil/mpk/mpk-REPLACE_AFTER_MODELWRAP_ERGO_DSPARK_HASH","num_speculative_tokens":3,"attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":false}'
   - --draft-kv-pool
   tmpfs:
     /tmp: size=4g,mode=1777,exec

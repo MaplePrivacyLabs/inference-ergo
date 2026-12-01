@@ -3,3 +3,4 @@
 !maple_metrics_auth.py
 !scripts/
 !scripts/install_metrics_auth.py
+!scripts/patch_kv_cache_zeroing.py

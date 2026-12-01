@@ -11,22 +11,27 @@
 #   JIT-compiles SM103 kernels at runtime into DG_JIT_CACHE_DIR under the
 #   writable /root tmpfs (40 GiB) with zero egress required. For zero-JIT
 #   fallback, deploy configs/arm-a2-marlin.yml.
-# - Layers Tinfoil's static inference-sidecar (v0.0.1) at /opt/tinfoil/inference-sidecar
-#   and Maple's stdlib-only /metrics bearer guard (maple_metrics_auth.py).
+# - Layers Tinfoil's static inference-sidecar (v0.0.1) at /opt/tinfoil/inference-sidecar,
+#   Maple's stdlib-only /metrics bearer guard (maple_metrics_auth.py), and Tinfoil's
+#   unconditional KV cache block-zeroing patch (patch_kv_cache_zeroing.py).
 ARG VLLM_BASE_IMAGE=vllm/vllm-openai:amazon-fmr-ergo@sha256:ff45b54f0a0b04ff40c4d7f114dffe4110003767d275907331e310dab360ed37
 ARG SIDECAR_IMAGE=ghcr.io/tinfoilsh/inference-sidecar@sha256:65ce23d6560c46a1e8614ede187fcbf9798b267aa33878905b4872404787f47d
 
 FROM ${SIDECAR_IMAGE} AS sidecar
 FROM ${VLLM_BASE_IMAGE}
 
-ENV VLLM_CONFIDENTIAL_COMPUTE=1 \
+# /root is a writable exec tmpfs at runtime, so Python must not import
+# user site-packages from it (PYTHONNOUSERSITE=1).
+ENV PYTHONNOUSERSITE=1 \
+    VLLM_CONFIDENTIAL_COMPUTE=1 \
     VLLM_DISABLE_UVA=1 \
     HF_HUB_OFFLINE=1 \
     FLASHINFER_NO_DOWNLOAD=1
 
-COPY maple_metrics_auth.py scripts/install_metrics_auth.py /tmp/
+COPY maple_metrics_auth.py scripts/install_metrics_auth.py scripts/patch_kv_cache_zeroing.py /tmp/
 RUN python3 -B /tmp/install_metrics_auth.py && \
-    rm /tmp/install_metrics_auth.py /tmp/maple_metrics_auth.py
+    python3 -B /tmp/patch_kv_cache_zeroing.py && \
+    rm /tmp/install_metrics_auth.py /tmp/patch_kv_cache_zeroing.py /tmp/maple_metrics_auth.py
 
 COPY --from=sidecar /inference-sidecar /opt/tinfoil/inference-sidecar
 ENTRYPOINT ["/opt/tinfoil/inference-sidecar", "vllm", "serve"]

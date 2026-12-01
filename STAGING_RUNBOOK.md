@@ -58,10 +58,11 @@ Do **not** embed any secrets, tokens, or private keys in configs or logs. Both E
 ### 3.1 Create Repo & Cut `v0.1.0` (Arm A — CC-Safe Default)
 
 1. Create `MaplePrivacyLabs/inference-ergo` on GitHub and push `main` (after Phase 2 placeholder substitution).
-2. Confirm the **Validate** (`ci.yml`) workflow succeeds on `main`:
-   - Pay attention to the `install_metrics_auth.py` build log line `Installed ... for vllm <version>` to confirm exact `version("vllm")` inside the day-0 image.
+2. **Confirm the Validate (`ci.yml`) workflow succeeds on `main`:**
+   - The workflow automatically reclaims `ubuntu-latest` runner disk before building the ~`9.97 GB` compressed image, verifies `install_metrics_auth.py` (confirming the exact `version("vllm")` log line), and verifies `patch_kv_cache_zeroing.py` cleanly patches `vllm/v1/kv_cache_interface.py`.
+   - Note: `shm_size` is deliberately omitted from `tinfoil-config.yml` because `cvmimage v0.14.17` (`tinfoil/internal/containers/containers.go:521-528,748-758`) defaults `/dev/shm` to 50% of CVM RAM (`256 GiB`), not Docker's 64 MB default.
 3. Dispatch **Tinfoil Release** (`tinfoil-release.yml`) with `version: v0.1.0`:
-   - Builds reproducibly with `SOURCE_DATE_EPOCH=0`, pushes `ghcr.io/mapleprivacylabs/inference-ergo:0.1.0`, pins the exact `@sha256:` digest in `tinfoil-config.yml`, tags `v0.1.0`, and automatically dispatches **Tinfoil Release - Publish** (`tinfoil-release-publish.yml`) to measure, attest, and publish.
+   - Reclaims runner disk, builds reproducibly with `SOURCE_DATE_EPOCH=0`, pushes `ghcr.io/mapleprivacylabs/inference-ergo:0.1.0`, pins the exact `@sha256:` digest in `tinfoil-config.yml`, tags `v0.1.0`, and automatically dispatches **Tinfoil Release - Publish** (`tinfoil-release-publish.yml`) to measure, attest, and publish.
 4. Deploy `v0.1.0` to `titanium-5` with required workload secrets `VLLM_API_KEY` and `METRICS_API_KEY` configured in Tinfoil's secret store.
 
 ### 3.2 Arm A Bring-Up Verification Gates
@@ -69,10 +70,10 @@ Do **not** embed any secrets, tokens, or private keys in configs or logs. Both E
 1. **Boot & readiness monitoring:**
    - Monitor `/.well-known/tinfoil-boot-stages`, `/.well-known/tinfoil-containers`, and `/.well-known/tinfoil-attestation`.
    - Cold start sequence: Modelwrap dm-verity mount → `fastsafetensors` load (`~1.17 TB`) → DeepGEMM SM103 JIT into `/root/.cache/deep_gemm` → FlashInfer cubin load → CUDA graph capture (`1..4096`). Budget `25–60 min` on first cold boot (`start_period: 120m`, `VLLM_ENGINE_READY_TIMEOUT_S: 3600`).
-2. **Security & endpoint surface check:**
+2. **Security, metrics parity, & endpoint surface check:**
    - `GET /health` (unauthenticated) → `200 OK`
    - `GET /metrics` (no header / wrong bearer) → `401 {"error":"Unauthorized"}`
-   - `GET /metrics` (`Authorization: Bearer <METRICS_API_KEY>`) → `200 OK` Prometheus text
+   - `GET /metrics`, `GET /.well-known/tinfoil-metrics`, and `GET /.well-known/metrics` (`Authorization: Bearer <METRICS_API_KEY>`) → `200 OK` Prometheus text (confirming 100% metrics parity with Kimi `v0.2.5`)
    - `GET /v1/models` (no header) → `401`
    - `GET /v1/models` (`Authorization: Bearer <VLLM_API_KEY>`) → `200 OK` containing `"id": "ergo"`
    - `POST /tokenize` and `POST /v1/messages` → `404` (blocked at shim)

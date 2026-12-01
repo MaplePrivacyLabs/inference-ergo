@@ -27,9 +27,10 @@ See [CHANGES.md](CHANGES.md) for the full confidential-compute rationale and exa
 
 - Releases declare required `VLLM_API_KEY` and `METRICS_API_KEY` workload secrets.
 - Native vLLM bearer authentication protects `/v1/models`, `/v1/chat/completions`, and `/v1/responses`.
-- [`maple_metrics_auth.py`](maple_metrics_auth.py) (stdlib-only pure ASGI middleware, installed by [`scripts/install_metrics_auth.py`](scripts/install_metrics_auth.py)) requires `METRICS_API_KEY` on every path spelling under `/metrics` and passes all other scopes untouched. `VLLM_USE_RUST_FRONTEND=0` is enforced so the Python middleware always runs.
+- [`maple_metrics_auth.py`](maple_metrics_auth.py) (stdlib-only pure ASGI middleware, installed by [`scripts/install_metrics_auth.py`](scripts/install_metrics_auth.py)) requires `METRICS_API_KEY` on every path spelling under `/metrics` and passes all other scopes untouched. `VLLM_USE_RUST_FRONTEND=0` is enforced so the Python middleware always runs, and `METRICS_API_KEY` also protects the built-in guest endpoints `/.well-known/tinfoil-metrics` and `/.well-known/metrics`.
+- [`scripts/patch_kv_cache_zeroing.py`](scripts/patch_kv_cache_zeroing.py) patches `vllm/v1/kv_cache_interface.py` at build time (ported from `tinfoilsh/inference`) so every newly allocated KV cache block is zeroed unconditionally across all pools.
 - The Tinfoil shim (`upstream-port: 8001`, `authenticated: false`) exposes only `/v1/chat/completions`, `/v1/models`, `/v1/responses`, `/health`, and `/metrics`. `/tokenize` and `/v1/messages` are not exposed.
-- Closed airgap networking (no `networks` / `cvm-network` / egress allowlist), `read_only: true`, no `cvm_admin`, no `--trust-remote-code`, `HF_HUB_OFFLINE=1`, `FLASHINFER_NO_DOWNLOAD=1`.
+- Closed airgap networking (no `networks` / `cvm-network` / egress allowlist), `read_only: true`, `ENV PYTHONNOUSERSITE=1`, no `cvm_admin`, no `--trust-remote-code`, `HF_HUB_OFFLINE=1`, `FLASHINFER_NO_DOWNLOAD=1`.
 
 ## Local Validation
 
