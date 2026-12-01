@@ -4,14 +4,14 @@ This repository builds, validates, and signs a measured Tinfoil confidential-com
 
 ## Pinned Inputs
 
-- **Target weights:** `Amazon-FMR/Ergo-mxfp8@badd2eca7a6b08fac13d11766c3b207084f7737c` (`1,167,266,164,621` B, ungated)
-- **DSpark draft weights:** `Amazon-FMR/Ergo-dspark@dd6ea892381880c614a3b6167efb37ebd6dc781f` (`6,476,228,114` B, ungated)
+- **Target weights:** `Amazon-FMR/Ergo-mxfp8@badd2eca7a6b08fac13d11766c3b207084f7737c` (`1,167,266,164,621` B, ungated, schema-1 Modelwrap `b33575d489873f556998a3f4876feb558f8f8b6ab4740a123d8b5cfdfcd85125_1167266316288_29df18d0-d482-558e-882a-8ec02d7fb020`)
+- **DSpark draft weights:** `Amazon-FMR/Ergo-dspark@dd6ea892381880c614a3b6167efb37ebd6dc781f` (`6,476,228,114` B, ungated, schema-1 Modelwrap `8573212d0331f05ac87d8e3bd83f82967b0901d40b58a4e7d997cdac6c2967f4_6476242944_08419352-342f-570a-9c2d-8a2eb5579c0e`)
 - **Upstream vLLM runtime (`linux/amd64`):** `vllm/vllm-openai:amazon-fmr-ergo@sha256:ff45b54f0a0b04ff40c4d7f114dffe4110003767d275907331e310dab360ed37` (`ai.vllm.build.commit=7fd7b0f9381ec3f4582b0e756eeffe720b6ce6be`, CUDA `13.2.1`, Python `3.14`, `flashinfer-python==0.7.6`)
 - **Tinfoil sidecar (`v0.0.1`):** `ghcr.io/tinfoilsh/inference-sidecar@sha256:65ce23d6560c46a1e8614ede187fcbf9798b267aa33878905b4872404787f47d`
 - **CVM runtime:** `cvm-version: 0.14.17` (`120` vCPUs, `512 GiB` RAM, `8` GPUs, closed airgap egress)
 - **Served model name:** `ergo`
 
-> **Pre-Modelwrap staging status:** `tinfoil-config.yml` and `configs/*.yml` currently carry explicit `REPLACE_AFTER_MODELWRAP_*` placeholders for the host-generated Modelwrap root hash, byte size, and UUID fields. Both release workflows (`tinfoil-release.yml` and `tinfoil-release-publish.yml`) run `check_config.py` in strict mode and refuse to build or publish until real Modelwrap tuples are committed. See [STAGING_RUNBOOK.md](STAGING_RUNBOOK.md).
+See [STAGING_RUNBOOK.md](STAGING_RUNBOOK.md) for the staged bring-up and cutover procedure.
 
 ## Configuration Arms
 

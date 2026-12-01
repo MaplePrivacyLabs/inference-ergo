@@ -25,14 +25,11 @@ jobs:
       - name: Test the metrics guard and configuration invariants
         run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -v
 
-      # Note: --allow-placeholders permits pre-Modelwrap REPLACE_AFTER_MODELWRAP_*
-      # entries before Modelwrap packs are generated on titanium-5. Remove
-      # --allow-placeholders once real Modelwrap tuples are committed.
       - name: Check committed configurations (Arm A, Arm A2, Arm B)
         run: |
-          python3 check_config.py --allow-placeholders --config tinfoil-config.yml
-          python3 check_config.py --allow-placeholders --config configs/arm-a2-marlin.yml
-          python3 check_config.py --allow-placeholders --config configs/arm-b-megamoe.yml
+          python3 check_config.py --config tinfoil-config.yml
+          python3 check_config.py --config configs/arm-a2-marlin.yml
+          python3 check_config.py --config configs/arm-b-megamoe.yml
           git diff --exit-code -- tinfoil-config.yml configs/
 
       - name: Reclaim runner disk for the vLLM image

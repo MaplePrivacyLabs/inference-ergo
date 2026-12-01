@@ -8,11 +8,11 @@ gpus: 8
 models:
 - name: ergo
   repo: Amazon-FMR/Ergo-mxfp8@badd2eca7a6b08fac13d11766c3b207084f7737c
-  mpk: REPLACE_AFTER_MODELWRAP_ERGO_MXFP8_HASH_BYTES_UUID
+  mpk: b33575d489873f556998a3f4876feb558f8f8b6ab4740a123d8b5cfdfcd85125_1167266316288_29df18d0-d482-558e-882a-8ec02d7fb020
   schema: 1
 - name: ergo-dspark
   repo: Amazon-FMR/Ergo-dspark@dd6ea892381880c614a3b6167efb37ebd6dc781f
-  mpk: REPLACE_AFTER_MODELWRAP_ERGO_DSPARK_HASH_BYTES_UUID
+  mpk: 8573212d0331f05ac87d8e3bd83f82967b0901d40b58a4e7d997cdac6c2967f4_6476242944_08419352-342f-570a-9c2d-8a2eb5579c0e
   schema: 1
 containers:
 - name: ergo
@@ -48,7 +48,7 @@ containers:
   - DG_JIT_CACHE_DIR: /root/.cache/deep_gemm
   command:
   - --model
-  - /tinfoil/mpk/mpk-REPLACE_AFTER_MODELWRAP_ERGO_MXFP8_HASH
+  - /tinfoil/mpk/mpk-b33575d489873f556998a3f4876feb558f8f8b6ab4740a123d8b5cfdfcd85125
   - --served-model-name
   - ergo
   - --tensor-parallel-size
@@ -103,7 +103,7 @@ containers:
   - --compilation-config
   - '{"pass_config":{"fuse_allreduce_rms":false},"cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[1,2,4,8,16,24,32,48,64,96,128,192,256,384,512,768,1024,1536,2048,4096]}'
   - --speculative-config
-  - '{"method":"dspark","model":"/tinfoil/mpk/mpk-REPLACE_AFTER_MODELWRAP_ERGO_DSPARK_HASH","num_speculative_tokens":3,"attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":false}'
+  - '{"method":"dspark","model":"/tinfoil/mpk/mpk-8573212d0331f05ac87d8e3bd83f82967b0901d40b58a4e7d997cdac6c2967f4","num_speculative_tokens":3,"attention_backend":"FLASH_ATTN","draft_sample_method":"probabilistic","rejection_sample_method":"block","enable_adaptive_verification":false}'
   - --draft-kv-pool
   tmpfs:
     /tmp: size=4g,mode=1777,exec

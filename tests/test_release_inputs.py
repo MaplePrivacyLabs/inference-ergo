@@ -14,18 +14,18 @@ ARM_A = (ROOT / "tinfoil-config.yml").read_text()
 ARM_A2 = (ROOT / "configs" / "arm-a2-marlin.yml").read_text()
 ARM_B = (ROOT / "configs" / "arm-b-megamoe.yml").read_text()
 
-FAKE_TARGET_HASH = "1" * 64
-FAKE_DSPARK_HASH = "2" * 64
-FAKE_TARGET_MPK = f"{FAKE_TARGET_HASH}_1167266164621_11111111-2222-3333-4444-555555555555"
-FAKE_DSPARK_MPK = f"{FAKE_DSPARK_HASH}_6476228114_66666666-7777-8888-9999-aaaaaaaaaaaa"
+TARGET_HASH = "b33575d489873f556998a3f4876feb558f8f8b6ab4740a123d8b5cfdfcd85125"
+DSPARK_HASH = "8573212d0331f05ac87d8e3bd83f82967b0901d40b58a4e7d997cdac6c2967f4"
+TARGET_MPK = f"{TARGET_HASH}_1167266316288_29df18d0-d482-558e-882a-8ec02d7fb020"
+DSPARK_MPK = f"{DSPARK_HASH}_6476242944_08419352-342f-570a-9c2d-8a2eb5579c0e"
 
 
-def with_real_modelwrap(text: str) -> str:
+def with_placeholders(text: str) -> str:
     return (
-        text.replace(check_config.TARGET_MPK_PLACEHOLDER, FAKE_TARGET_MPK)
-        .replace(check_config.TARGET_HASH_PLACEHOLDER, FAKE_TARGET_HASH)
-        .replace(check_config.DSPARK_MPK_PLACEHOLDER, FAKE_DSPARK_MPK)
-        .replace(check_config.DSPARK_HASH_PLACEHOLDER, FAKE_DSPARK_HASH)
+        text.replace(TARGET_MPK, check_config.TARGET_MPK_PLACEHOLDER)
+        .replace(TARGET_HASH, check_config.TARGET_HASH_PLACEHOLDER)
+        .replace(DSPARK_MPK, check_config.DSPARK_MPK_PLACEHOLDER)
+        .replace(DSPARK_HASH, check_config.DSPARK_HASH_PLACEHOLDER)
     )
 
 
@@ -36,10 +36,9 @@ def with_pinned_image(text: str) -> str:
     )
 
 
-ARM_A_PACKED = with_real_modelwrap(ARM_A)
-ARM_A_RELEASE = with_pinned_image(ARM_A_PACKED)
-ARM_A2_RELEASE = with_pinned_image(with_real_modelwrap(ARM_A2))
-ARM_B_RELEASE = with_pinned_image(with_real_modelwrap(ARM_B))
+ARM_A_RELEASE = with_pinned_image(ARM_A)
+ARM_A2_RELEASE = with_pinned_image(ARM_A2)
+ARM_B_RELEASE = with_pinned_image(ARM_B)
 
 
 class DockerfileAndBuildInputs(unittest.TestCase):
@@ -99,33 +98,32 @@ class DockerfileAndBuildInputs(unittest.TestCase):
 
 
 class PlaceholderAndReleaseModes(unittest.TestCase):
-    def test_all_three_arms_pass_with_allow_placeholders(self):
-        check_config.check(ARM_A, allow_placeholders=True, variant="arm-a")
-        check_config.check(ARM_A2, allow_placeholders=True, variant="arm-a2")
-        check_config.check(ARM_B, allow_placeholders=True, variant="arm-b")
+    def test_committed_arms_pass_strict_mode_without_placeholders(self):
+        check_config.check(ARM_A, variant="arm-a")
+        check_config.check(ARM_A2, variant="arm-a2")
+        check_config.check(ARM_B, variant="arm-b")
+        check_config.check(ARM_A_RELEASE, require_pinned_image=True, variant="arm-a")
+        check_config.check(ARM_A2_RELEASE, require_pinned_image=True, variant="arm-a2")
+        check_config.check(ARM_B_RELEASE, require_pinned_image=True, variant="arm-b")
 
-    def test_all_three_arms_fail_strict_mode_while_placeholders_remain(self):
+    def test_placeholders_are_allowed_only_with_flag_and_never_on_release(self):
         for text, variant in ((ARM_A, "arm-a"), (ARM_A2, "arm-a2"), (ARM_B, "arm-b")):
+            placeholder_cfg = with_placeholders(text)
             with self.subTest(variant=variant):
+                check_config.check(placeholder_cfg, allow_placeholders=True, variant=variant)
                 with self.assertRaises(ValueError):
-                    check_config.check(text, variant=variant)
+                    check_config.check(placeholder_cfg, variant=variant)
                 with self.assertRaises(ValueError):
                     check_config.check(
-                        with_pinned_image(text),
+                        with_pinned_image(placeholder_cfg),
                         require_pinned_image=True,
                         allow_placeholders=True,
                         variant=variant,
                     )
 
-    def test_all_three_arms_pass_strict_release_mode_when_packed_and_pinned(self):
-        check_config.check(ARM_A_PACKED, variant="arm-a")
-        check_config.check(ARM_A_RELEASE, require_pinned_image=True, variant="arm-a")
-        check_config.check(ARM_A2_RELEASE, require_pinned_image=True, variant="arm-a2")
-        check_config.check(ARM_B_RELEASE, require_pinned_image=True, variant="arm-b")
-
-    def test_packed_source_fails_when_pinned_image_is_required(self):
+    def test_unpinned_source_fails_when_pinned_image_is_required(self):
         with self.assertRaises(ValueError):
-            check_config.check(ARM_A_PACKED, require_pinned_image=True, variant="arm-a")
+            check_config.check(ARM_A, require_pinned_image=True, variant="arm-a")
 
     def test_foreign_image_is_refused(self):
         foreign = ARM_A_RELEASE.replace(check_config.IMAGE, "ghcr.io/example/other")
@@ -134,14 +132,14 @@ class PlaceholderAndReleaseModes(unittest.TestCase):
 
     def test_mpk_and_model_path_mismatch_is_refused(self):
         bad = ARM_A_RELEASE.replace(
-            f"/tinfoil/mpk/mpk-{FAKE_TARGET_HASH}",
+            f"/tinfoil/mpk/mpk-{TARGET_HASH}",
             f"/tinfoil/mpk/mpk-{'9' * 64}",
         )
         with self.assertRaises(ValueError):
             check_config.check(bad, require_pinned_image=True, variant="arm-a")
 
         bad_draft = ARM_A_RELEASE.replace(
-            f"/tinfoil/mpk/mpk-{FAKE_DSPARK_HASH}",
+            f"/tinfoil/mpk/mpk-{DSPARK_HASH}",
             f"/tinfoil/mpk/mpk-{'8' * 64}",
         )
         with self.assertRaises(ValueError):
@@ -244,8 +242,9 @@ class ConfidentialComputeInvariants(unittest.TestCase):
         publish_wf = (
             ROOT / ".github" / "workflows" / "tinfoil-release-publish.yml"
         ).read_text()
-        for wf in (release_wf, publish_wf):
+        for wf in (ci_wf, release_wf, publish_wf):
             self.assertNotIn("--allow-placeholders", wf)
+        for wf in (release_wf, publish_wf):
             self.assertIn("python3 check_config.py --require-pinned-image", wf)
             self.assertNotIn("inference-kimi", wf)
         for wf in (ci_wf, release_wf):
